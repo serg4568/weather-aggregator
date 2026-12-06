@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Агрегатор погоды (10 источников)</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body {
+            background-color: #f4f6f9;
+        }
+        .search-dropdown {
+            position: absolute;
+            z-index: 1050;
+            width: 100%;
+            max-height: 260px;
+            overflow-y: auto;
+        }
+        .fav-badge {
+            cursor: pointer;
+            font-size: 0.88rem;
+            white-space: normal;
+            text-align: left;
+        }
+        .raw-code {
+            font-family: monospace;
+            font-size: 0.82em;
+            color: #555;
+            display: block;
+            margin-top: 4px;
+            word-break: break-all;
+        }
+
+        /* Адаптация таблицы в карточки на мобильных устройствах (< 768px) */
+        @media (max-width: 767.98px) {
+            .responsive-table thead {
+                display: none;
+            }
+            .responsive-table,
+            .responsive-table tbody,
+            .responsive-table tr,
+            .responsive-table td {
+                display: block;
+                width: 100%;
+            }
+            .responsive-table tr {
+                background: #ffffff;
+                border: 1px solid #dee2e6;
+                border-radius: 0.6rem;
+                margin-bottom: 0.85rem;
+                padding: 0.6rem 0.85rem;
+                box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+            }
+            .responsive-table td {
+                display: flex;
+                justify-content: space-between;
+                align-items: flex-start;
+                gap: 0.75rem;
+                padding: 0.35rem 0;
+                border: none;
+                border-bottom: 1px dashed #eceff3;
+                text-align: right;
+            }
+            .responsive-table td:last-child {
+                border-bottom: none;
+            }
+            /* Заголовок карточки (название источника) */
+            .responsive-table td.source-cell {
+                display: block;
+                text-align: left;
+                font-size: 1.05rem;
+                background-color: #f8f9fa;
+                margin: -0.6rem -0.85rem 0.4rem -0.85rem;
+                padding: 0.55rem 0.85rem;
+                border-radius: 0.6rem 0.6rem 0 0;
+                border-bottom: 1px solid #dee2e6;
+            }
+            .responsive-table td.source-cell::before {
+                display: none;
+            }
+            .responsive-table td::before {
+                content: attr(data-label);
+                font-weight: 600;
+                color: #6c757d;
+                font-size: 0.85rem;
+                text-align: left;
+                flex-shrink: 0;
+            }
+            .responsive-table td.error-cell {
+                display: block;
+                text-align: left;
+            }
+            .responsive-table td.error-cell::before {
+                display: none;
+            }
+            .table-card-wrapper {
+                background: transparent !important;
+                box-shadow: none !important;
+                border: none !important;
+            }
+        }
+    </style>
+</head>
+<body>
+<div class="container py-3 py-md-4">
+    <h3 class="h4 h2-md mb-3 mb-md-4">Сводка текущей погоды</h3>
+
+    <!-- Поиск и управление избранным -->
+    <div class="card shadow-sm mb-3 mb-md-4">
+        <div class="card-body p-3">
+            <div class="row g-2 align-items-center">
+                <div class="col-12 col-md-6 col-lg-7 position-relative">
+                    <input type="text" id="searchInput" class="form-control" placeholder="Город или координаты (52.76, 26.84)..." autocomplete="off">
+                    <div id="searchResults" class="list-group search-dropdown shadow"></div>
+                </div>
+                <div class="col-12 col-md-6 col-lg-5">
+                    <div class="d-grid gap-2 d-sm-flex">
+                        <button id="btnAddFav" class="btn btn-outline-primary flex-fill" disabled>★ В избранное</button>
+                        <button id="btnSetDefault" class="btn btn-outline-success flex-fill" disabled>✔ По умолчанию</button>
+                        <button id="btnRefresh" class="btn btn-secondary" disabled title="Обновить">↻</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Список избранных локаций -->
+            <div class="mt-3">
+                <small class="text-muted d-block mb-1">Избранные локации:</small>
+                <div id="favoritesList" class="d-flex flex-wrap gap-2"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Текущая выбранная локация -->
+    <div class="d-flex justify-content-between align-items-center mb-2 gap-2">
+        <h5 id="currentLocationTitle" class="mb-0 text-break">Локация не выбрана</h5>
+        <span id="loadingSpinner" class="spinner-border spinner-border-sm text-primary flex-shrink-0 d-none" role="status"></span>
+    </div>
+
+    <!-- Таблица / карточки результатов -->
+    <div class="card shadow-sm table-card-wrapper">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0 responsive-table">
+                <thead class="table-dark">
+                    <tr>
+                        <th style="width: 18%;">Источник</th>
+                        <th style="width: 12%;">Температура</th>
+                        <th style="width: 35%;">Погодные условия</th>
+                        <th style="width: 17%;">Обновлено</th>
+                        <th style="width: 18%;">Станция / Координаты</th>
+                    </tr>
+                </thead>
+                <tbody id="weatherTableBody">
+                    <tr>
+                        <td colspan="5" class="text-center text-muted py-4">Выберите город через поиск или из избранного</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script>
+    let currentLoc = null;
+    const STORAGE_FAVS = "weather_app_favorites";
+    const STORAGE_DEFAULT = "weather_app_default";
+
+    document.addEventListener("DOMContentLoaded", () => {
+        renderFavorites();
+        const defLoc = JSON.parse(localStorage.getItem(STORAGE_DEFAULT));
+        if (defLoc) {
+            selectLocation(defLoc);
+        } else {
+            selectLocation({ name: "Слуцк (52.76, 26.84)", lat: 52.76, lon: 26.84 });
+        }
+    });
+
+    let searchTimeout = null;
+    const searchInput = document.getElementById("searchInput");
+    const searchResults = document.getElementById("searchResults");
+
+    // Закрытие выпадающего списка при клике вне поля поиска
+    document.addEventListener("click", (e) => {
+        if (!searchInput.contains(e.target) && !searchResults.contains(e.target)) {
+            searchResults.innerHTML = "";
+        }
+    });
+
+    searchInput.addEventListener("input", () => {
+        clearTimeout(searchTimeout);
+        const query = searchInput.value.trim();
+        if (query.length < 2) {
+            searchResults.innerHTML = "";
+            return;
+        }
+        searchTimeout = setTimeout(async () => {
+            const coordMatch = query.match(/^(-?\d+\.?\d*)\s*,\s*(-?\d+\.?\d*)$/);
+            if (coordMatch) {
+                const loc = {
+                    name: `Координаты (${coordMatch[1]}, ${coordMatch[2]})`,
+                    lat: parseFloat(coordMatch[1]),
+                    lon: parseFloat(coordMatch[2])
+                };
+                searchResults.innerHTML = `<button type="button" class="list-group-item list-group-item-action" onclick='chooseFromSearch(${JSON.stringify(loc)})'>${loc.name}</button>`;
+                return;
+            }
+
+            const res = await fetch(`/api/geocode?q=${encodeURIComponent(query)}`);
+            const items = await res.json();
+            searchResults.innerHTML = items.map(item =>
+                `<button type="button" class="list-group-item list-group-item-action" onclick='chooseFromSearch(${JSON.stringify(item)})'>${item.name} (${item.lat}, ${item.lon})</button>`
+            ).join("");
+        }, 350);
+    });
+
+    function chooseFromSearch(loc) {
+        searchResults.innerHTML = "";
+        searchInput.value = loc.name;
+        selectLocation(loc);
+    }
+
+    async function selectLocation(loc) {
+        currentLoc = loc;
+        document.getElementById("currentLocationTitle").textContent = `${loc.name} [${loc.lat}, ${loc.lon}]`;
+        document.getElementById("btnAddFav").disabled = false;
+        document.getElementById("btnSetDefault").disabled = false;
+        document.getElementById("btnRefresh").disabled = false;
+
+        const spinner = document.getElementById("loadingSpinner");
+        const tbody = document.getElementById("weatherTableBody");
+        spinner.classList.remove("d-none");
+        tbody.innerHTML = `<tr><td colspan="5" class="text-center py-4">Опрос метеосервисов...</td></tr>`;
+
+        try {
+            const res = await fetch(`/api/weather?lat=${loc.lat}&lon=${loc.lon}`);
+            const rows = await res.json();
+            tbody.innerHTML = rows.map(row => {
+                if (row.error) {
+                    return `
+                        <tr>
+                            <td class="fw-bold source-cell">${row.source}</td>
+                            <td colspan="4" class="text-danger error-cell">Ошибка: ${row.error}</td>
+                        </tr>`;
+                }
+                let condHtml = row.condition;
+                if (condHtml.includes(" | Raw: ")) {
+                    const [desc, raw] = condHtml.split(" | Raw: ");
+                    condHtml = `<span>${desc}<span class="raw-code">${raw}</span></span>`;
+                }
+                return `
+                    <tr>
+                        <td class="fw-bold source-cell">${row.source}</td>
+                        <td data-label="Температура" class="fs-5 fw-semibold text-primary">${row.temp}</td>
+                        <td data-label="Условия">${condHtml}</td>
+                        <td data-label="Обновлено"><small>${row.updated}</small></td>
+                        <td data-label="Станция"><small class="text-muted">${row.station}</small></td>
+                    </tr>`;
+            }).join("");
+        } catch (err) {
+            tbody.innerHTML = `<tr><td colspan="5" class="text-danger text-center">Ошибка сети: ${err}</td></tr>`;
+        } finally {
+            spinner.classList.add("d-none");
+        }
+    }
+
+    document.getElementById("btnRefresh").addEventListener("click", () => {
+        if (currentLoc) selectLocation(currentLoc);
+    });
+
+    document.getElementById("btnAddFav").addEventListener("click", () => {
+        if (!currentLoc) return;
+        const favs = JSON.parse(localStorage.getItem(STORAGE_FAVS) || "[]");
+        if (!favs.some(f => f.lat === currentLoc.lat && f.lon === currentLoc.lon)) {
+            favs.push(currentLoc);
+            localStorage.setItem(STORAGE_FAVS, JSON.stringify(favs));
+            renderFavorites();
+        }
+    });
+
+    document.getElementById("btnSetDefault").addEventListener("click", () => {
+        if (!currentLoc) return;
+        localStorage.setItem(STORAGE_DEFAULT, JSON.stringify(currentLoc));
+        renderFavorites();
+        alert(`Локация "${currentLoc.name}" установлена по умолчанию.`);
+    });
+
+    function removeFavorite(index, event) {
+        event.stopPropagation();
+        const favs = JSON.parse(localStorage.getItem(STORAGE_FAVS) || "[]");
+        favs.splice(index, 1);
+        localStorage.setItem(STORAGE_FAVS, JSON.stringify(favs));
+        renderFavorites();
+    }
+
+    function renderFavorites() {
+        const favs = JSON.parse(localStorage.getItem(STORAGE_FAVS) || "[]");
+        const defLoc = JSON.parse(localStorage.getItem(STORAGE_DEFAULT));
+        const container = document.getElementById("favoritesList");
+
+        if (favs.length === 0) {
+            container.innerHTML = `<span class="text-muted small">Список пуст</span>`;
+            return;
+        }
+
+        container.innerHTML = favs.map((f, idx) => {
+            const isDef = defLoc && defLoc.lat === f.lat && defLoc.lon === f.lon;
+            const badgeClass = isDef ? "bg-success" : "bg-primary";
+            const star = isDef ? "✔ " : "";
+            return `
+                <span class="badge ${badgeClass} fav-badge d-inline-flex align-items-center gap-2 py-2 px-3"
+                      onclick='selectLocation(${JSON.stringify(f)})'>
+                    <span>${star}${f.name}</span>
+                    <span class="ms-1 text-white-50" onclick="removeFavorite(${idx}, event)">✕</span>
+                </span>`;
+        }).join("");
+    }
+</script>
+</body>
+</html>

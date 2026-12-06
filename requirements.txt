@@ -1,0 +1,5 @@
+Flask==3.0.3
+requests==2.32.3
+metar==1.11.0
+pymetdecoder==0.1.8
+python-dotenv==1.0.1
