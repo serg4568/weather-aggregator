@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import requests
 from dotenv import load_dotenv
 from flask import Flask, render_template, request, jsonify
-
+import time  # добавьте этот импорт в самый верх app.py
 # Библиотеки для метеосводок
 from metar import Metar
 from pymetdecoder import synop as pymet_synop
@@ -16,7 +16,7 @@ app = Flask(__name__)
 
 API_KEYS = {
     "TWC": os.getenv("TWC_API_KEY", "YOUR_TWC_API_KEY"),
-    "ACCUWEATHER": os.getenv("ACCUWEATHER_API_KEY", "ACCU_API_KEY"),
+    "ACCUWEATHER": os.getenv("ACCUWEATHER_API_KEY", ""),
     "OPENWEATHER": os.getenv("OPENWEATHER_API_KEY", "YOUR_OPENWEATHER_API_KEY"),
     "VISUAL_CROSSING": os.getenv("VC_API_KEY", "YOUR_VC_API_KEY"),
     "FORECA_USER": os.getenv("FORECA_USER", "YOUR_FORECA_USER"),
@@ -26,6 +26,7 @@ API_KEYS = {
     "APPLE_JWT": os.getenv("APPLE_WEATHER_JWT", "YOUR_APPLE_JWT_TOKEN"),
     "XWEATHER_ID": os.getenv("XWEATHER_CLIENT_ID", "YOUR_XWEATHER_CLIENT_ID"),
     "XWEATHER_SECRET": os.getenv("XWEATHER_CLIENT_SECRET", "YOUR_XWEATHER_CLIENT_SECRET"),
+    "TOMORROW": os.getenv("TOMORROW_API_KEY", "YOUR_TOMORROW_API_KEY"),
 }
 
 HEADERS = {"User-Agent": "WeatherAggregatorFlask/1.0"}
@@ -133,7 +134,38 @@ WMO_WEATHER_CODES = {
     98: "Гроза с пыльной или песчаной бурей",
     99: "Сильная гроза с градом",
 }
-
+# Словарь кодов погоды Open-Meteo
+OPENMETEO_WEATHER_CODES = {
+    0: "Чистое небо",
+    1: "Преимущественно ясно",
+    2: "Переменная облачность",
+    3: "Пасмурно",
+    45: "Туман",
+    48: "Туман с изморозью",
+    51: "Слабая морось",
+    53: "Умеренная морось",
+    55: "Сильная морось",
+    56: "Слабая замерзающая морось",
+    57: "Сильная замерзающая морось",
+    61: "Небольшой дождь",
+    63: "Умеренный дождь",
+    65: "Сильный дождь",
+    66: "Слабый ледяной дождь",
+    67: "Сильный ледяной дождь",
+    71: "Небольшой снегопад",
+    73: "Умеренный снегопад",
+    75: "Сильный снегопад",
+    77: "Снежные зерна",
+    80: "Небольшой ливневый дождь",
+    81: "Умеренный ливневый дождь",
+    82: "Сильный ливневый дождь",
+    85: "Небольшой ливневый снег",
+    86: "Сильный ливневый снег",
+    95: "Гроза",
+    96: "Гроза с небольшим градом",
+    97: "Сильная гроза",
+    99: "Гроза с сильным градом",
+}
 # Словарь кодов состояний Apple WeatherKit
 APPLE_CONDITION_CODES = {
     "Clear": "Ясно",
@@ -177,6 +209,34 @@ APPLE_CONDITION_CODES = {
     "Hurricane": "Ураган",
     "TropicalStorm": "Тропический шторм",
     "Tornado": "Смерч",
+}
+
+# Словарь кодов погоды Tomorrow.io
+TOMORROW_WEATHER_CODES = {
+    0: "Неизвестно",
+    1000: "Ясно",
+    1100: "Преимущественно ясно",
+    1101: "Переменная облачность",
+    1102: "Преимущественно облачно",
+    1001: "Пасмурно",
+    2000: "Туман",
+    2100: "Легкий туман / дымка",
+    4000: "Морось",
+    4001: "Дождь",
+    4200: "Небольшой дождь",
+    4201: "Сильный дождь",
+    5000: "Снег",
+    5001: "Слабый снег",
+    5100: "Небольшой снег",
+    5101: "Сильный снег",
+    6000: "Замерзающая морось",
+    6001: "Ледяной дождь",
+    6200: "Небольшой ледяной дождь",
+    6201: "Сильный ледяной дождь",
+    7000: "Ледяная крупа / град",
+    7101: "Сильная ледяная крупа",
+    7102: "Небольшая ледяная крупа",
+    8000: "Гроза",
 }
 
 
@@ -287,7 +347,7 @@ def fetch_open_meteo(lat, lon):
         r = requests.get(url, params=params, timeout=6).json()
         curr = r["current"]
         code = curr.get("weather_code")
-        desc = WMO_WEATHER_CODES.get(code, f"Код WMO: {code}") if code is not None else "—"
+        desc = OPENMETEO_WEATHER_CODES.get(code, f"Код WMO: {code}") if code is not None else "—"
         return {
             "source": "3. Open-Meteo",
             "temp": f"{curr.get('temperature_2m')} °C",
@@ -297,7 +357,6 @@ def fetch_open_meteo(lat, lon):
         }
     except Exception as e:
         return {"source": "3. Open-Meteo", "error": str(e)}
-
 
 # --- 4. OpenWeatherMap ---
 def fetch_openweather(lat, lon):
@@ -378,7 +437,7 @@ def fetch_foreca(lat, lon):
 def get_nearest_stations(lat, lon):
     api_key = API_KEYS["TWC"]
     if not api_key or "YOUR_" in api_key:
-        return None, None, "Не указан TWC API ключ для поиска станций"
+        return None, [], "Не указан TWC API ключ для поиска станций"
     try:
         url = "https://api.weather.com/v3/location/near"
         params = {
@@ -395,7 +454,7 @@ def get_nearest_stations(lat, lon):
         distances = loc.get("distanceKm", [])
 
         icao_station = None
-        wmo_station = None
+        wmo_stations = []
 
         for i, obs_type in enumerate(obs_types):
             st_info = {
@@ -405,14 +464,12 @@ def get_nearest_stations(lat, lon):
             }
             if obs_type == "METAR" and not icao_station:
                 icao_station = st_info
-            elif obs_type == "SYNOPTIC" and not wmo_station:
-                wmo_station = st_info
-            if icao_station and wmo_station:
-                break
+            elif obs_type == "SYNOPTIC":
+                wmo_stations.append(st_info)
 
-        return icao_station, wmo_station, None
+        return icao_station, wmo_stations, None
     except Exception as e:
-        return None, None, str(e)
+        return None, [], str(e)
 
 
 # --- 7. ICAO станция (библиотека metar) ---
@@ -442,59 +499,75 @@ def fetch_icao_metar(icao_station, err=None):
         return {"source": "7. ICAO (METAR)", "error": f"{icao_code}: {e}"}
 
 
-# --- 8. WMO станция (библиотека pymetdecoder) ---
-def fetch_wmo_synop(wmo_station, err=None):
-    if err or not wmo_station:
-        return {"source": "8. WMO (SYNOP)", "error": err or "Станция SYNOP не найдена"}
-    wmo_id = wmo_station["id"]
-    try:
-        now_utc = datetime.now(timezone.utc)
-        begin_str = now_utc.strftime("%Y%m%d0000")
-        url = f"https://www.ogimet.com/cgi-bin/getsynop?block={wmo_id}&begin={begin_str}"
+# --- 8. WMO станция (библиотека pymetdecoder, перебор станций при отсутствии данных/температуры) ---
+def fetch_wmo_synop(wmo_stations, err=None):
+    if err or not wmo_stations:
+        return {"source": "8. WMO (SYNOP)", "error": err or "Станции SYNOP не найдены"}
 
-        resp_text = requests.get(url, headers=HEADERS, timeout=8).text.strip()
-        lines = [line for line in resp_text.splitlines() if line.strip() and not line.startswith("#")]
-        if not lines:
-            return {"source": "8. WMO (SYNOP)", "error": f"Нет данных SYNOP для {wmo_id}"}
+    now_utc = datetime.now(timezone.utc)
+    begin_str = now_utc.strftime("%Y%m%d0000")
+    checked_ids = []
 
-        last_line = lines[-1]
-        parts = last_line.split(",")
-        raw_synop = parts[-1].strip()
-        if raw_synop.endswith("="):
-            raw_synop = raw_synop[:-1]
+    for wmo_station in wmo_stations:
+        wmo_id = wmo_station["id"]
+        checked_ids.append(wmo_id)
+        try:
+            url = f"https://www.ogimet.com/cgi-bin/getsynop?block={wmo_id}&begin={begin_str}"
+            resp_text = requests.get(url, headers=HEADERS, timeout=4).text.strip()
+            lines = [line for line in resp_text.splitlines() if line.strip() and not line.startswith("#")]
+            if not lines:
+                continue
 
-        decoded = pymet_synop.SYNOP().decode(raw_synop)
+            # Проверяем строки начиная с самой свежей
+            for line in reversed(lines):
+                parts = line.split(",")
+                raw_synop = parts[-1].strip()
+                if raw_synop.endswith("="):
+                    raw_synop = raw_synop[:-1]
 
-        temp_val = decoded.get("air_temperature", {}).get("value")
-        temp_str = f"{temp_val} °C" if temp_val is not None else "—"
+                try:
+                    decoded = pymet_synop.SYNOP().decode(raw_synop)
+                except Exception:
+                    continue
 
-        ww_data = decoded.get("present_weather", {})
-        ww_code = ww_data.get("value")
-        cloud_cover = decoded.get("cloud_cover", {}).get("value")
+                temp_val = decoded.get("air_temperature", {}).get("value")
+                # Если температуры нет — пробуем более раннюю сводку или следующую станцию
+                if temp_val is None:
+                    continue
 
-        cond_parts = []
-        if ww_code is not None:
-            try:
-                ww_int = int(ww_code)
-                cond_parts.append(WMO_WEATHER_CODES.get(ww_int, f"Код WMO: {ww_int}"))
-            except ValueError:
-                cond_parts.append(str(ww_code))
+                temp_str = f"{temp_val} °C"
+                ww_data = decoded.get("present_weather", {})
+                ww_code = ww_data.get("value")
+                cloud_cover = decoded.get("cloud_cover", {}).get("value")
 
-        if cloud_cover is not None:
-            cond_parts.append(f"Облачность: {cloud_cover}/8")
+                cond_parts = []
+                if ww_code is not None:
+                    try:
+                        ww_int = int(ww_code)
+                        cond_parts.append(WMO_WEATHER_CODES.get(ww_int, f"Код WMO: {ww_int}"))
+                    except ValueError:
+                        cond_parts.append(str(ww_code))
 
-        condition_str = ", ".join(cond_parts) if cond_parts else "Без явлений"
-        obs_time = f"{parts[1]}-{parts[2]}-{parts[3]} {parts[4]}:{parts[5]} UTC" if len(parts) >= 6 else "—"
+                if cloud_cover is not None:
+                    cond_parts.append(f"Облачность: {cloud_cover}/8")
 
-        return {
-            "source": "8. WMO (SYNOP)",
-            "temp": temp_str,
-            "condition": condition_str,
-            "updated": obs_time,
-            "station": f"{wmo_id} — {wmo_station['name']} ({wmo_station['distance']} км)"
-        }
-    except Exception as e:
-        return {"source": "8. WMO (SYNOP)", "error": f"{wmo_id}: {e}"}
+                condition_str = ", ".join(cond_parts) if cond_parts else "Без явлений"
+                obs_time = f"{parts[1]}-{parts[2]}-{parts[3]} {parts[4]}:{parts[5]} UTC" if len(parts) >= 6 else "—"
+
+                return {
+                    "source": "8. WMO (SYNOP)",
+                    "temp": temp_str,
+                    "condition": condition_str,
+                    "updated": obs_time,
+                    "station": f"{wmo_id} — {wmo_station['name']} ({wmo_station['distance']} км)"
+                }
+        except Exception:
+            continue
+
+    return {
+        "source": "8. WMO (SYNOP)",
+        "error": f"Нет актуальных данных о температуре (проверены станции: {', '.join(checked_ids)})"
+    }
 
 
 # --- 9. Weatherbit ---
@@ -636,6 +709,68 @@ def fetch_xweather(lat, lon):
         return {"source": "12. Xweather", "error": str(e)}
 
 
+# --- 13. Tomorrow.io ---
+def fetch_tomorrow_io(lat, lon):
+    api_key = API_KEYS["TOMORROW"]
+    if not api_key or "YOUR_" in api_key:
+        return {"source": "13. Tomorrow.io", "error": "Не указан API ключ"}
+
+    url = "https://api.tomorrow.io/v4/weather/realtime"
+    params = {
+        "location": f"{lat},{lon}",
+        "units": "metric",
+        "apikey": api_key
+    }
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": HEADERS["User-Agent"]
+    }
+
+    # Делаем до 2 попыток на случай пустого ответа или кратковременного 429/5xx
+    for attempt in range(2):
+        try:
+            resp = requests.get(url, params=params, headers=headers, timeout=5)
+
+            if not resp.text or not resp.text.strip():
+                if attempt == 0:
+                    time.sleep(0.5)
+                    continue
+                return {"source": "13. Tomorrow.io", "error": f"Пустой ответ сервера (HTTP {resp.status_code})"}
+
+            try:
+                data = resp.json()
+            except ValueError:
+                return {"source": "13. Tomorrow.io", "error": f"Некорректный ответ HTTP {resp.status_code}: {resp.text[:100]}"}
+
+            if not resp.ok or "data" not in data:
+                if resp.status_code in (429, 500, 502, 503, 504) and attempt == 0:
+                    time.sleep(0.5)
+                    continue
+                err_msg = data.get("message") or data.get("type") or f"HTTP {resp.status_code}"
+                return {"source": "13. Tomorrow.io", "error": err_msg}
+
+            d = data["data"]
+            values = d.get("values", {})
+            temp = values.get("temperature")
+            code = values.get("weatherCode")
+            condition_text = TOMORROW_WEATHER_CODES.get(code, f"Код: {code}") if code is not None else "—"
+
+            return {
+                "source": "13. Tomorrow.io",
+                "temp": f"{temp} °C" if temp is not None else "—",
+                "condition": condition_text,
+                "updated": d.get("time", "—"),
+                "station": f"Tomorrow.io ({lat:.2f}, {lon:.2f})"
+            }
+        except requests.RequestException as e:
+            if attempt == 0:
+                time.sleep(0.5)
+                continue
+            return {"source": "13. Tomorrow.io", "error": f"Ошибка сети: {e}"}
+        except Exception as e:
+            return {"source": "13. Tomorrow.io", "error": str(e)}
+
+
 @app.route("/")
 def index():
     return render_template("index.html")
@@ -649,9 +784,9 @@ def get_weather():
     except (TypeError, ValueError):
         return jsonify({"error": "Некорректные координаты"}), 400
 
-    icao_st, wmo_st, near_err = get_nearest_stations(lat, lon)
+    icao_st, wmo_sts, near_err = get_nearest_stations(lat, lon)
 
-    with ThreadPoolExecutor(max_workers=12) as executor:
+    with ThreadPoolExecutor(max_workers=13) as executor:
         futures = [
             executor.submit(fetch_twc, lat, lon),
             executor.submit(fetch_accuweather, lat, lon),
@@ -660,11 +795,12 @@ def get_weather():
             executor.submit(fetch_visual_crossing, lat, lon),
             executor.submit(fetch_foreca, lat, lon),
             executor.submit(fetch_icao_metar, icao_st, near_err),
-            executor.submit(fetch_wmo_synop, wmo_st, near_err),
+            executor.submit(fetch_wmo_synop, wmo_sts, near_err),
             executor.submit(fetch_weatherbit, lat, lon),
             executor.submit(fetch_weatherapi, lat, lon),
             executor.submit(fetch_apple_weather, lat, lon),
             executor.submit(fetch_xweather, lat, lon),
+            executor.submit(fetch_tomorrow_io, lat, lon),
         ]
         results = [f.result() for f in futures]
 
